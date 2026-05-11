@@ -46,6 +46,23 @@ class ARTP_Maintenance_Mode {
 			return;
 		}
 
+		// Redirect common admin/login URL shortcuts (e.g. /login, /admin) to wp-login.php.
+		// Checked unconditionally because with an index.php permalink prefix WordPress may
+		// resolve these paths as a front-page query rather than a 404.
+		$request_uri     = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_url( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		$request_path    = untrailingslashit( strtok( $request_uri, '?' ) );
+		$admin_shortcuts = array(
+			home_url( 'login', 'relative' ),
+			home_url( 'admin', 'relative' ),
+			home_url( 'wp-login.php', 'relative' ),
+			home_url( 'wp-admin', 'relative' ),
+			site_url( 'wp-login.php', 'relative' ),
+		);
+		if ( in_array( $request_path, $admin_shortcuts, true ) ) {
+			wp_safe_redirect( wp_login_url() );
+			exit;
+		}
+
 		// Get the temporary page.
 		$temporary_page = ARTP_Page_Creator::get_temporary_page();
 
