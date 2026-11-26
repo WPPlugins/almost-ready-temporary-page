@@ -23,6 +23,22 @@ class ARTP_Settings_Page {
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'add_settings_page' ) );
 		add_action( 'admin_post_artp_save_settings', array( __CLASS__, 'save_settings' ) );
+		add_filter( 'display_post_states', array( __CLASS__, 'add_post_state' ), 10, 2 );
+	}
+
+	/**
+	 * Label the temporary page in the Pages list, like core's "Front Page".
+	 *
+	 * @param string[] $post_states Post state labels.
+	 * @param WP_Post  $post        The post being listed.
+	 * @return string[] Modified post state labels.
+	 */
+	public static function add_post_state( $post_states, $post ) {
+		if ( 'page' === $post->post_type && ARTP_Page_Creator::get_temporary_page_id() === $post->ID ) {
+			$post_states['artp_temporary_page'] = __( 'Temporary Page', 'almost-ready-temporary-page' );
+		}
+
+		return $post_states;
 	}
 
 	/**
@@ -56,7 +72,7 @@ class ARTP_Settings_Page {
 		}
 
 		$temporary_page   = ARTP_Page_Creator::get_temporary_page();
-		$is_active        = $temporary_page && 'publish' === $temporary_page->post_status;
+		$is_active        = ARTP_Page_Creator::is_active();
 		$current_page_id  = ARTP_Page_Creator::get_temporary_page_id();
 
 		// Get all pages (published and draft) for the selector dropdown.
@@ -128,7 +144,7 @@ class ARTP_Settings_Page {
 								<?php endforeach; ?>
 							</select>
 							<p class="description">
-								<?php esc_html_e( 'Choose which page visitors will see.', 'almost-ready-temporary-page' ); ?>
+								<?php esc_html_e( 'Choose which page visitors will see. A draft page is published when activated. The default Almost Ready page goes back to draft when it is not in use; a page you choose keeps its status, unless it was a draft the plugin published.', 'almost-ready-temporary-page' ); ?>
 							</p>
 						</td>
 					</tr>
@@ -170,18 +186,19 @@ class ARTP_Settings_Page {
 
 		update_option( 'artp_delete_on_uninstall', $delete_on_uninstall ? '1' : '' );
 
-		if ( $page_id ) {
+		if ( $page_changed ) {
+			// Draft the old page if the plugin made it public, so it doesn't stay public and untracked.
+			// A page the user chose keeps its status, since it may hold real content.
+			ARTP_Page_Creator::retire_page( $old_page_id );
 			ARTP_Page_Creator::set_temporary_page_id( $page_id );
 		}
 
 		if ( $activate ) {
-			// Always publish when the user explicitly activates.
 			ARTP_Page_Creator::activate_temporary_page();
-		} elseif ( ! $page_changed ) {
-			// Only deactivate when the page assignment itself didn't change.
+		} else {
+			// Only pages the plugin made public go back to draft; others keep their status.
 			ARTP_Page_Creator::deactivate_temporary_page();
 		}
-		// If the page changed and activate is unchecked, leave the new page's status as-is.
 
 		$redirect_args = array( 'saved' => '1' );
 		if ( $activate ) {

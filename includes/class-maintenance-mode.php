@@ -23,6 +23,7 @@ class ARTP_Maintenance_Mode {
 	public static function init() {
 		add_action( 'template_redirect', array( __CLASS__, 'show_temporary_page' ) );
 		add_filter( 'request', array( __CLASS__, 'disable_random_redirect' ) );
+		add_filter( 'rest_authentication_errors', array( __CLASS__, 'restrict_rest_api' ), 99 );
 		add_filter( 'wp_robots', array( __CLASS__, 'add_noindex_robots' ) );
 		add_action( 'wp', array( __CLASS__, 'remove_header_footer' ) );
 	}
@@ -42,13 +43,63 @@ class ARTP_Maintenance_Mode {
 			return $query_vars;
 		}
 
-		$temporary_page = ARTP_Page_Creator::get_temporary_page();
-
-		if ( $temporary_page && 'publish' === $temporary_page->post_status ) {
+		if ( ARTP_Page_Creator::is_active() ) {
 			unset( $query_vars['random'] );
 		}
 
 		return $query_vars;
+	}
+
+	/**
+	 * Block the REST API for visitors while the temporary page is active.
+	 *
+	 * Without this, visitors could read posts and pages through /wp-json/
+	 * even though the rest of the site shows the temporary page. Logged-in
+	 * users and requests authenticated another way (e.g. application
+	 * passwords) are not affected.
+	 *
+	 * Routes can be opened for visitors with the `artp_rest_allowed_routes`
+	 * filter, e.g. a form plugin's namespace such as '/contact-form-7/v1'.
+	 *
+	 * @param WP_Error|null|true $result Authentication result from earlier callbacks.
+	 * @return WP_Error|null|true Modified authentication result.
+	 */
+	public static function restrict_rest_api( $result ) {
+		// Respect a result another authentication method already returned.
+		if ( null !== $result || is_user_logged_in() ) {
+			return $result;
+		}
+
+		if ( ! ARTP_Page_Creator::is_active() ) {
+			return $result;
+		}
+
+		$route = isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? (string) $GLOBALS['wp']->query_vars['rest_route'] : '';
+
+		/**
+		 * Filters the REST API routes visitors can still use while the temporary page is active.
+		 *
+		 * Each entry is a route prefix, e.g. '/contact-form-7/v1' or '/wc/store'.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param string[] $allowed_routes Route prefixes. Default empty.
+		 * @param string   $route          The requested route.
+		 */
+		$allowed_routes = (array) apply_filters( 'artp_rest_allowed_routes', array(), $route );
+
+		foreach ( $allowed_routes as $allowed_route ) {
+			$allowed_route = '/' . trim( (string) $allowed_route, '/' );
+			if ( $route === $allowed_route || 0 === strpos( $route, trailingslashit( $allowed_route ) ) ) {
+				return $result;
+			}
+		}
+
+		return new WP_Error(
+			'artp_rest_unavailable',
+			__( 'The REST API is unavailable while the site is in Almost Ready mode.', 'almost-ready-temporary-page' ),
+			array( 'status' => rest_authorization_required_code() )
+		);
 	}
 
 	/**
@@ -91,25 +142,46 @@ class ARTP_Maintenance_Mode {
 		// Get the temporary page.
 		$temporary_page = ARTP_Page_Creator::get_temporary_page();
 
-		if ( ! $temporary_page || 'publish' !== $temporary_page->post_status ) {
+		if ( ! $temporary_page || ! ARTP_Page_Creator::is_active() ) {
 			return;
 		}
 
-		// Redirect to the temporary page.
+		// Redirect to the temporary page. Keep browsers and proxies from caching
+		// the redirect, so visitors reach the real site once it is turned off.
+		nocache_headers();
 		wp_safe_redirect( get_permalink( $temporary_page->ID ), 302 );
 		exit;
+	}
+
+	/**
+	 * Whether the current request shows the temporary page as a temporary page.
+	 *
+	 * True while the mode is on. While it is off, only the plugin's own page
+	 * keeps the blank layout (e.g. for previews); a page the user chose is
+	 * back to being a normal page with the theme's header, footer and indexing.
+	 *
+	 * @return bool
+	 */
+	private static function is_temporary_page_view() {
+		$page_id = ARTP_Page_Creator::get_temporary_page_id();
+		if ( ! $page_id || ! is_page( $page_id ) ) {
+			return false;
+		}
+
+		return ARTP_Page_Creator::is_active() || ARTP_Page_Creator::is_plugin_page( $page_id );
 	}
 
 	/**
 	 * Remove header and footer from the temporary page.
 	 */
 	public static function remove_header_footer() {
-		$page_id = ARTP_Page_Creator::get_temporary_page_id();
-
 		// Only apply to the temporary page.
-		if ( ! $page_id || ! is_page( $page_id ) ) {
+		if ( ! self::is_temporary_page_view() ) {
 			return;
 		}
+
+		// The temporary page is short-lived; don't let browsers or proxies keep it.
+		nocache_headers();
 
 		// Remove theme support for various features to prevent header/footer rendering.
 		add_filter( 'show_admin_bar', '__return_false' );
@@ -167,8 +239,7 @@ class ARTP_Maintenance_Mode {
 	 * @return string Modified template path.
 	 */
 	public static function custom_template( $template ) {
-		$page_id = ARTP_Page_Creator::get_temporary_page_id();
-		if ( $page_id && is_page( $page_id ) ) {
+		if ( self::is_temporary_page_view() ) {
 			$custom_template = ARTP_PLUGIN_DIR . 'templates/temporary-page-template.php';
 			if ( file_exists( $custom_template ) ) {
 				return $custom_template;
@@ -184,8 +255,7 @@ class ARTP_Maintenance_Mode {
 	 * @return array Modified robots directives.
 	 */
 	public static function add_noindex_robots( $robots ) {
-		$page_id = ARTP_Page_Creator::get_temporary_page_id();
-		if ( $page_id && is_page( $page_id ) ) {
+		if ( self::is_temporary_page_view() ) {
 			$robots['noindex']  = true;
 			$robots['nofollow'] = true;
 		}

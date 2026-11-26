@@ -43,7 +43,7 @@ class ARTP_Admin_Notice {
 
 		$temporary_page = ARTP_Page_Creator::get_temporary_page();
 
-		if ( ! $temporary_page || 'publish' !== $temporary_page->post_status ) {
+		if ( ! $temporary_page || ! ARTP_Page_Creator::is_active() ) {
 			return;
 		}
 
@@ -69,6 +69,10 @@ class ARTP_Admin_Notice {
 						<span class="dashicons dashicons-hidden"></span>
 						<?php esc_html_e( 'Deactivate Temporary Page', 'almost-ready-temporary-page' ); ?>
 					</a>
+					<a href="<?php echo esc_url( ARTP_Settings_Page::get_settings_url() ); ?>" class="artp-dropdown-item">
+						<span class="dashicons dashicons-admin-generic"></span>
+						<?php esc_html_e( 'Settings', 'almost-ready-temporary-page' ); ?>
+					</a>
 				</div>
 			</p>
 		</div>
@@ -85,7 +89,7 @@ class ARTP_Admin_Notice {
 		}
 
 		$temporary_page = ARTP_Page_Creator::get_temporary_page();
-		if ( ! $temporary_page || 'publish' !== $temporary_page->post_status ) {
+		if ( ! $temporary_page || ! ARTP_Page_Creator::is_active() ) {
 			return;
 		}
 
